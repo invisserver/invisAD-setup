@@ -22,6 +22,15 @@
   "root": {
     "password": "invisroot"
   },
+  "scripts": {
+    "post": [
+      {
+        "name": "enable-sshd",
+        "chroot": true,
+        "content": "#!/usr/bin/bash\nsystemctl enable sshd.service"
+      }
+    ]
+  },
   "storage": {
     "boot": {
       "configure": true
