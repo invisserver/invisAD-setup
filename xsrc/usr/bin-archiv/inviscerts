@@ -1,0 +1,272 @@
+#!/bin/bash
+# Kategorie: server
+# Script zur Erzeugung von Zertifikaten und Schluesseln
+# fuer Web-, Mail- und LDAP-Dienst bzw. VPN-Clients auf
+# invis-Servern 
+# Dieses Script ersetzt das fruehere Script "serverkeys"
+# Version 0.8
+# (C) 2011-2026 by Stefan Schäfer / invis-server.org
+# License: GPLv3
+# Questions: stefan@invis-server.org
+
+# Dieses Programm ist freie Software. Sie können es unter den Bedingungen der 
+# GNU General Public License, wie von der Free Software Foundation veröffentlicht,
+# weitergeben und/oder modifizieren, entweder gemäß Version 3 der Lizenz oder
+# (nach Ihrer Option) jeder späteren Version.
+
+# Die Veröffentlichung dieses Programms erfolgt in der Hoffnung, daß es Ihnen
+# von Nutzen sein wird, aber OHNE IRGENDEINE GARANTIE, sogar ohne die implizite 
+# Garantie der MARKTREIFE oder der VERWENDBARKEIT FÜR EINEN BESTIMMTEN ZWECK. 
+# Details finden Sie in der GNU General Public License.
+
+# Sie sollten ein Exemplar der GNU General Public License zusammen mit diesem 
+# Programm erhalten haben. Falls nicht, siehe <http://www.gnu.org/licenses/>. 
+
+#Konfigurationsdaten
+confdir="/etc/invis"
+conffile="$confdir/invis.conf"
+openvpndir="/etc/openvpn/keys"
+
+# Eingabe pruefen und CN erzeugen bzw. abfragen
+domain=$(hostname -d)
+ersadir="/etc/easy-rsa/$domain"
+
+# Umgebungsvariablen setzen
+export EASYRSA=/etc/easy-rsa
+export EASYRSA_PKI=$EASYRSA/$domain
+
+# Funktionen
+# Werte aus Konfigurationsdatendatei extrahieren
+# $1 = Konfigurationsdatei, $2 = Parameter, $3 Wert (Feld)
+getconfdata() {
+    cat $1 |grep "$2" | cut -d ":" -f $3
+}
+
+# Konfigurationsparameter tauschen
+changevalues() {
+    # Arg1 = Pfad, Arg2 = Datei, Arg3 = sed String
+    cat $1/$2|sed "s%$3%g" > $1/$2.new
+    mv $1/$2.new $1/$2
+}
+
+usage() {
+    echo -e "Bitte geben Sie an, ob Sie Zertifikate für interne Zwecke (z.B. LDAP-Server), Mail-Server,\nden Externzugriff, einen VPN-Client erzeugen oder die CRL aktualisieren möchten:\n\tlinux:~ # inviscerts intern\n\tlinux:~ # inviscerts ms\n\tlinux:~ # inviscerts extern\n\tlinux:~ # inviscerts opencloud\n\tlinux:~ # inviscerts vpn\noder\n\tlinux:~ # inviscerts crl"
+    echo -e "Dabei fasst \"extern\" die Zertifikate von Web- und VPN-Server zusammen." 
+    echo -e "Sie benötigen in jedem Fall das Passwort Ihrer Zertifizierungsstelle (CA)."
+    exit
+}
+
+out() {
+    echo -e "\nSie müssen jetzt gegebenenfalls betroffene Dienste neu starten."
+    echo -e "\nDanke, dass Sie \"inviscerts\" verwendet haben.\nSie haben ein einfaches Script sehr glücklich gemacht.\nAuf Wiedersehn."
+    exit
+}
+
+cleanfail() {
+    clear
+    if [[ -n $1 ]]; then
+	rm $ersadir/reqs/$1.req
+	rm $ersadir/private/$1.key
+    fi
+    echo -e "\nEs wurde ein falsches CA-Passwort eingegeben, bitte versuchen Sie es erneut."
+}
+
+deploycerts() {
+    # Schluessel anpassen und verschieben
+    case $stype in
+	"extern")
+	    openssl x509 -in $ersadir/issued/$cn.crt -out /etc/apache2/ssl.crt/invis-server.crt
+	    openssl rsa -in $ersadir/private/$cn.key -out /etc/apache2/ssl.key/invis-server.key
+	    if [[ -d $openvpndir ]]; then
+		cp $ersadir/issued/$cn.crt $openvpndir
+		cp $ersadir/private/$cn.key $openvpndir
+	    fi
+	    ;;
+	"intern")
+	    # Dadurch steht kein Klartext mehr im Zertifikat
+	    openssl x509 -in $ersadir/issued/$cn.crt -out $confdir/certs/ldap-cert.pem
+	    openssl rsa -in $ersadir/private/$cn.key -out $confdir/private/ldap-key.pem
+	    cp $confdir/certs/ldap-cert.pem /etc/apache2/ssl.crt/invis-sslint.crt
+	    cp $confdir/private/ldap-key.pem /etc/apache2/ssl.key/invis-sslint.key
+	    if (( `ls -A /etc/cups/ssl/|wc -l` != 0 )); then
+			rm /etc/cups/ssl/*
+	    fi
+	    # Serverkey fuer nicht als root laufende Dienste bereit stellen
+	    cp $ersadir/private/$cn.key $confdir/certs/server-key.pem
+	    chown root.pkeys $confdir/private/server-key.pem
+	    chmod 0640 $confdir/private/ldap-key.pem
+	    # Server-Schluesselpaar fuer Samba bereit stellen (Key erfordert 0600)
+	    cp $confdir/certs/ldap-cert.pem /etc/cups/ssl/$cn.crt
+	    cp $confdir/private/ldap-key.pem /etc/cups/ssl/$cn.key
+            cp $confdir/private/ldap-key.pem $confdir/private/server-key.pem
+            chown root.root $confdir/private/ldap-key.pem
+            chmod 0600 $confdir/private/ldap-key.pem
+            chown root.pkeys $confdir/private/server-key.pem
+            chmod 0640 $confdir/private/server-key.pem
+	    # NTOP
+	    # Internes Zertifikat und internen Schluessel in einer Datei kombinieren
+	    # und NTOP zur Verfuegung stellen.
+	    cp $confdir/private/ldap-key.pem /etc/ntop/ntop-cert.pem
+	    cat $confdir/certs/ldap-cert.pem >> /etc/ntop/ntop-cert.pem
+	    ;;
+	"ms")
+	    # Dadurch steht kein Klartext mehr im Zertifikat
+	    openssl x509 -in $ersadir/issued/$cn.crt -out $confdir/certs/mail-cert.pem
+	    openssl rsa -in $ersadir/private/$cn.key -out $confdir/private/mail-key.pem
+	    # Kopano
+	    # Mail-Zertifikat und -Schluesel für Kopano in einer Datei kombinieren
+	    cp $confdir/private/mail-key.pem $confdir/certs/kopano.pem
+	    cat $confdir/certs/mail-cert.pem >> $confdir/certs/kopano.pem
+	    if [[ `getent passwd|grep ^kopano:` ]]; then
+		chown kopano $confdir/certs/kopano.pem
+	    fi
+	    ;;
+	"vpn")
+	    mv $ersadir/private/$cn.p12 /srv/shares/service/VPN-Clients/Zertifikate/
+	    ;;
+
+	"opencloud")
+	    openssl x509 -in $ersadir/issued/$cn.crt -out $confdir/certs/oc-cert.pem
+	    openssl rsa -in $ersadir/private/$cn.key -out $confdir/private/oc-key.pem
+	    cp $confdir/certs/oc-cert.pem /etc/apache2/ssl.crt/oc-sslint.crt
+	    cp $confdir/private/oc-key.pem /etc/apache2/ssl.key/oc-sslint.key
+		;;
+    esac
+}
+
+updatecrl() {
+    # renew CRL and CRL Cahin file
+    ok=1
+    while [[ $ok == 1 ]]; do
+	easyrsa gen-crl
+	ok=$?
+	if [[ $ok == 1 ]]; then
+	    cleanfail
+	fi
+    done
+    cp $ersadir/crl.pem $openvpndir
+    # Aktuelles CRL-Chain-File erzeugen
+    cat $ersadir/ca.crt $ersadir/crl.pem > $ersadir/crl-chain.pem
+    # openvpn neu starten
+    systemctl restart openvpn@invis-server.service
+}
+
+if [[ -z $1 ]]; then
+    usage
+fi
+
+stype="$1"
+
+case $stype in
+    "ms")
+		server="Mail"
+		cn="mail.$domain"
+	;;
+    "intern")
+		server="ldap"
+		cn="$(hostname -f)"
+	;;
+    "extern")
+		server="Extern"
+		# DDNS Name
+		cn=`getconfdata $conffile "fqdn" "2"`
+	;;
+    "vpn")
+		read -p "Geben Sie bitte den vollen Hostnamen des VPN-Clients ein: " cn
+	;;
+	"opencloud")
+		domain="$(hostname -d)"
+		cn=opencloud.$domain
+		subaltname="DNS:$cn,DNS:weboffice.$domain,DNS:wopi.$domain"
+	;;
+    "crl")
+		updatecrl
+		exit 0
+	;;
+    *)
+	usage
+	;;
+esac
+
+# Kurze Bestätigung
+echo -e "\033[1;33mEs werden Schlüssel und Zertifikat für \"$cn\" erzeugt.\033[0m"
+
+if [[ ! -f $ersadir/issued/$cn.crt ]]; then
+    if [[ $stype != "vpn" ]]; then
+		ok=1
+		while [[ $ok == 1 ]]; do
+	    	if [[ $stype == "opencloud" ]]; then
+				easyrsa --subject-alt-name="$subaltname" build-server-full $cn nopass
+			else
+				easyrsa --subject-alt-name="DNS:$cn" build-server-full $cn nopass
+	    	fi
+			ok=$?
+	    	if [[ $ok == 1 ]]; then
+			cleanfail $cn
+	    	fi
+		done
+	deploycerts
+    else
+	ok=1
+	while [[ $ok == 1 ]]; do
+	    easyrsa build-client-full $cn nopass
+	    ok=$?
+	    if [[ $ok == 1 ]]; then
+		cleanfail $cn
+	    fi
+	done
+	easyrsa export-p12 $cn
+	deploycerts
+    fi
+    out
+else
+    ok=`openssl verify -crl_check -CAfile $ersadir/crl-chain.pem $ersadir/issued/$cn.crt|tr -d " "|cut -d ":" -f2`
+    if [[ $ok == "OK" ]]; then
+	echo -e "Das angeforderte Zertifikat existiert bereits und ist noch gültig.\n"
+	# Widerruf wenn noch gueltig?"
+	read -p "Möchten Sie es widerrufen? [j/N] " revoke
+	if [[ $revoke == "j" ]]; then
+	    echo -e "Das angeforderte Zertifikat wird widerrufen.\n"
+	    ok=1
+	    while [[ $ok == 1 ]]; do
+		easyrsa revoke-issued $cn
+		ok=$?
+		if [[ $ok == 1 ]]; then
+		    cleanfail
+		fi
+	    done
+	    updatecrl
+	else
+	    out
+	fi
+    fi
+    # Gleich wieder erneuern?
+    read -p "Soll das soeben wiederrufene Zertifikat erneuert werden? [j/N] " renew
+    if [[ $renew == "j" ]]; then
+	echo -e "Das angeforderte Zertifikat wird erneuert.\n"
+	if [[ $stype == "vpn" ]]; then
+	    ok=1
+	    while [[ $ok == 1 ]]; do
+		easyrsa sign-req client $cn
+		ok=$?
+		if [[ $ok == 1 ]]; then
+		    cleanfail
+		fi
+	    done
+	    easyrsa export-p12 $cn
+	else
+	    ok=1
+	    while [[ $ok == 1 ]]; do
+		easyrsa sign-req server $cn
+		ok=$?
+		if [[ $ok == 1 ]]; then
+		    cleanfail
+		fi
+	    done
+	fi
+	deploycerts
+	out
+    else
+	out
+    fi
+fi
