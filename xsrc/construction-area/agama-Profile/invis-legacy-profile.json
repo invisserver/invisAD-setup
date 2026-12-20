@@ -1,0 +1,104 @@
+{
+  "product": {
+    "id": "openSUSE_Leap",
+    "mode": "standard"
+  },
+  "software": {
+    "packages": ["mc"]
+  },
+  "localization": {
+    "language": "de_DE.UTF-8",
+    "keyboard": "de",
+    "timezone": "Europe/Berlin"
+  },
+  "hostname": {
+    "static": "invis"
+  },
+  "user": {
+    "fullName": "Local Admin",
+    "userName": "localadmin",
+    "password": "invisadmin"
+  },
+  "root": {
+    "password": "invisroot"
+  },
+  "storage": {
+    "boot": {
+      "configure": false
+    },
+    "drives": [
+      {
+        "search": "/dev/sda",
+        "alias": "bootDiskA",
+        "partitions": [
+          {
+            "alias": "biosBootA",
+            "id": "bios_boot",
+            "size": "8 MiB"
+          },
+          {
+            "alias": "partA",
+            "id": "raid",
+            "size": { "min": "1 GiB" }
+          }
+        ]
+      },
+      {
+        "search": "/dev/sdb",
+        "alias": "bootDiskB",
+        "partitions": [
+          {
+            "alias": "biosBootB",
+            "id": "bios_boot",
+            "size": "8 MiB"
+          },
+          {
+            "alias": "partB",
+            "id": "raid",
+            "size": { "min": "1 GiB" }
+          }
+        ]
+      }
+    ],
+    "mdRaids": [
+      {
+        "alias": "md0",
+        "devices": ["partA", "partB"],
+        "level": "raid1"
+      }
+    ],
+    "volumeGroups": [
+      {
+        "name": "system",
+        "physicalVolumes": ["md0"],
+        "logicalVolumes": [
+          {
+            "name": "swap",
+            "size": "4 GiB",
+            "filesystem": { "path": "swap", "type": "swap" }
+          },
+          {
+            "name": "root",
+            "size": "30 GiB",
+            "filesystem": { "path": "/", "type": "btrfs", "label": "root" }
+          },
+          {
+            "name": "var",
+            "size": "5 GiB",
+            "filesystem": { "path": "/var", "type": "ext4", "label": "var" }
+          },
+          {
+            "name": "srv",
+            "size": "5 GiB",
+            "filesystem": { "path": "/srv", "type": "ext4", "label": "srv" }
+          },
+          {
+            "name": "home",
+            "size": "5 GiB",
+            "filesystem": { "path": "/home", "type": "ext4", "label": "home" }
+          }
+        ]
+      }
+    ]
+  }
+}
